@@ -43279,14 +43279,80 @@ function updateRecoveryRecommendations() {
         return riskMap[normalizedRisk] || 'badge-info';
     }
 
-    // Optional helper function to generate a workout targeting specific muscles
-    // You'll need to implement this if you want the "Generate workout for these" button to work.
-    function generateWorkoutForMuscles(muscleNamesCsv) {
-        const muscleArray = muscleNamesCsv.split(',').map(m => m.trim());
-        // This function should create a workout that includes exercises for these muscles.
-        // For now, we'll just show a notification and fallback to normal generation.
-        showNotification(`Workout generation for specific muscles coming soon! Using normal workout.`);
-        generateNextWorkout();
+    // Generate a workout targeting one ready exercise per requested muscle.
+    async function generateWorkoutForMuscles(muscleNamesCsv) {
+        const muscleNames = [...new Set(
+            String(muscleNamesCsv || '')
+                .split(',')
+                .map(name => name.trim().toLowerCase().replace(/\s+/g, '_'))
+                .filter(Boolean)
+        )];
+
+        if (muscleNames.length === 0) {
+            showNotification('Please provide at least one valid muscle to target.', 'error');
+            return;
+        }
+
+        const selectedExercises = [];
+        const selectedIds = new Set();
+        muscleNames.forEach(muscleName => {
+            const selected = selectExerciseForMuscle(muscleName, false);
+            if (!selected) return;
+
+            // Resolve the selected item back through the canonical library when possible.
+            const exercise = getExerciseById(selected.id) || selected;
+            if (!exercise || selectedIds.has(exercise.id)) return;
+
+            const prescribed = generateExercisePrescription(exercise);
+            if (prescribed) {
+                selectedExercises.push(prescribed);
+                selectedIds.add(exercise.id);
+            }
+        });
+
+        if (selectedExercises.length === 0) {
+            showNotification('No ready exercises were found for the requested muscles.', 'error');
+            return;
+        }
+
+        const unlogged = currentWorkout && currentWorkout.exercises
+            ? currentWorkout.exercises.filter(ex => !ex.actual && !ex.skipped)
+            : [];
+        if (unlogged.length > 0) {
+            const unloggedNames = unlogged.map(ex => `• ${ex.name}`).join('<br>');
+            const result = await Swal.fire({
+                title: '⚠️ Unsaved Workout Progress',
+                html: `You have <strong>${unlogged.length}</strong> exercise(s) without logged performance:<br><br>${unloggedNames}<br><br>Replace this workout?`,
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonColor: '#d33',
+                cancelButtonColor: '#3085d6',
+                confirmButtonText: 'Replace Workout',
+                cancelButtonText: 'Cancel'
+            });
+            if (!result.isConfirmed) return;
+        }
+
+        const displayMuscles = muscleNames.map(name => name.replace(/_/g, ' '));
+        currentWorkout = {
+            id: `workout_${Date.now()}`,
+            date: new Date().toISOString(),
+            type: 'targeted_muscles',
+            name: `Targeted: ${displayMuscles.join(', ')}`,
+            exercises: selectedExercises,
+            isDeload: false,
+            isTaper: false
+        };
+
+        if (typeof appendAthleticBlocks === 'function') {
+            appendAthleticBlocks(currentWorkout, false, false);
+        }
+        await saveCurrentWorkoutToStorage();
+        updateDashboard();
+        updateTodaysWorkout();
+        updateWorkoutHeader();
+        showSection('workout');
+        showNotification(`Targeted workout generated for ${displayMuscles.join(', ')}.`, 'success');
     }
 
     // SETTINGS SECTION
@@ -45166,13 +45232,6 @@ function showLongevityReport() {
     showModal('longevityModal');
 }
 
-// Optional helper function to generate a workout for a specific exercise
-function generateWorkoutForExercise(exerciseId) {
-    // This function could create a mini‑workout focused on that exercise
-    // For now, we'll just show a notification and fallback to a normal generation
-    showNotification(`Workout for ${exerciseId} coming soon!`, 'info');
-    generateNextWorkout();
-}
 
 async function generateLongevityWorkout() {
     // ========== CHECK FOR UNSAVED WORKOUT DATA ==========
