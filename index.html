@@ -8838,7 +8838,13 @@ function enhanceExerciseWithDerivation(exercise) {
       
       // ========== TEST RESULT PROCESSING ==========
 async function processTestResult(exerciseId, weight, reps) {
-    if (reps < 1 || reps > 15) {
+    const numericWeight = Number(weight);
+    const numericReps = Number(reps);
+    if (!Number.isFinite(numericWeight) || numericWeight < 0) {
+        await Swal.fire({ title: 'Invalid Weight', text: 'Weight must be 0 or greater. Use 0 for bodyweight exercises.', icon: 'error', confirmButtonText: 'OK' });
+        return null;
+    }
+    if (!Number.isFinite(numericReps) || numericReps < 1 || numericReps > 15) {
         await Swal.fire({
             title: 'Invalid Reps',
             text: 'Reps must be between 1 and 15 for accurate 1RM estimation.',
@@ -8848,8 +8854,14 @@ async function processTestResult(exerciseId, weight, reps) {
         return null;
     }
 
-    // Estimate 1RM using Epley formula
-    const epley = weight * (1 + reps / 30);
+    // Estimate 1RM using Epley; zero means bodyweight for bodyweight movements.
+    const epley = estimate1RM(numericWeight, numericReps, exerciseId);
+    if (epley <= 0) {
+        await Swal.fire({ title: 'Bodyweight Required', text: 'Add Current Body Weight in Settings before testing a zero-load bodyweight movement.', icon: 'info', confirmButtonText: 'OK' });
+        return null;
+    }
+    weight = numericWeight;
+    reps = numericReps;
     const estimated1RM = epley;
 
     const record = getOrCreateExerciseRecord(exerciseId);
