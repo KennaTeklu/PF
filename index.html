@@ -7461,7 +7461,7 @@ function recomputeAggregates() {
             if (ex.noFatigue) return; // conditioning/stretch work stays out of volume & RPE aggregates
             const actual = ex.actual;
             const repsTotal = actual.reps ? actual.reps.reduce((a,b)=>a+b,0) : 0;
-            const volume = actual.weight * repsTotal;
+            const volume = loggedLoad(actual) * repsTotal;
             if (isRecent7) {
                 totalVolume7 += volume;
                 if (actual.rpe) {
@@ -7669,7 +7669,7 @@ function postWorkoutUpdate(workout) {
         const actual = ex.actual;
         if (actual.reps && actual.reps.length > 0) {
             const avgReps = actual.reps.reduce((a,b)=>a+b,0) / actual.reps.length;
-            updateMuscleFatigue(ex.id, actual.weight, avgReps, actual.rpe, workout.date, phaseMult);
+            updateMuscleFatigue(ex.id, loggedLoad(actual), avgReps, actual.rpe, workout.date, phaseMult);
         }
     });
 
@@ -7743,7 +7743,7 @@ function postWorkoutUpdate(workout) {
         if (!ex.actual || ex.skipped) return;
         const actual = ex.actual;
         const repsTotal = actual.reps ? actual.reps.reduce((a,b)=>a+b,0) : 0;
-        const volume = actual.weight * repsTotal;
+        const volume = loggedLoad(actual) * repsTotal;
         const muscles = ex.muscleGroup || [];
         if (muscles.length === 0) return;
         const perMuscleVolume = volume / muscles.length;
@@ -7780,7 +7780,7 @@ function updateFormulaProbabilitiesFromWorkout(workout) {
     workout.exercises.forEach(ex => {
         if (!ex.actual || ex.skipped) return;
         const actual = ex.actual;
-        if (actual.weight && actual.reps && actual.reps.length > 0) {
+        if (actual.weight > 0 && actual.reps && actual.reps.length > 0) {
             const weight = actual.weight;
             const reps = Math.max(...actual.reps);
             // Use the stored tested 1RM as ground truth if available, otherwise estimate from the set itself using a robust method (geometric mean of formulas)
@@ -8178,7 +8178,7 @@ async function syncExistingUserData() {
       data: workoutData.user
     };
     try {
-      const response = await /* GAS removed */ (function(){})( {
+      const response = await /* GAS removed */ (function(){ return Promise.resolve(); })( {
         method: 'POST',
         mode: 'no-cors', // temporarily keep as no-cors; we'll see later
         headers: { 'Content-Type': 'text/plain' },
@@ -8200,7 +8200,7 @@ async function syncExistingUserData() {
         data: workout
       };
       try {
-        await /* GAS removed */ (function(){})( {
+        await /* GAS removed */ (function(){ return Promise.resolve(); })( {
           method: 'POST',
           mode: 'no-cors',
           headers: { 'Content-Type': 'text/plain' },
@@ -8241,7 +8241,7 @@ async function syncExistingUserData() {
         data: test
       };
       try {
-        await /* GAS removed */ (function(){})( {
+        await /* GAS removed */ (function(){ return Promise.resolve(); })( {
           method: 'POST',
           mode: 'no-cors',
           headers: { 'Content-Type': 'text/plain' },
@@ -8266,7 +8266,7 @@ async function syncExistingUserData() {
       }
     };
     try {
-      await /* GAS removed */ (function(){})( {
+      await /* GAS removed */ (function(){ return Promise.resolve(); })( {
         method: 'POST',
         mode: 'no-cors',
         headers: { 'Content-Type': 'text/plain' },
@@ -8400,7 +8400,7 @@ function updateFatigueAfterWorkout(workout) {
                 let rpe = actual.rpe;
                 if (Array.isArray(rpe)) rpe = rpe.reduce((a,b)=>a+b,0) / rpe.length;
                 const rpeFactor = (rpe || 7) / 10;
-                stressPerSet = actual.weight * avgReps * rpeFactor;
+                stressPerSet = loggedLoad(actual) * avgReps * rpeFactor;
             }
         }
 
@@ -8886,7 +8886,7 @@ async function processTestResult(exerciseId, weight, reps) {
         }
     };
 
-    /* GAS removed */ (function(){})( {
+    /* GAS removed */ (function(){ return Promise.resolve(); })( {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(testPayload)
@@ -35305,6 +35305,72 @@ function isBodyweightOnlyExercise(exercise) {
     return /^(bodyweight|pull_up|chin_up|push_up|dip|plank|hanging|assisted)/.test(id);
 }
 
+// ===== Bodyweight and assisted loads =====
+// Same rules as the Android and iPhone apps: a logged weight of 0 means
+// bodyweight only, above 0 is added weight, below 0 is help from a band or
+// machine. On an assisted lift any number is help.
+function isAssistedLift(name) {
+    const n = String(name || '').toLowerCase();
+    return n.includes('assisted') && !n.includes('stretch') && !n.includes('sprint');
+}
+
+// How much of your body a move lifts (0 to 1). Order matters: neck work must
+// match before the chin-up and pull-up rules.
+function bodyweightLoadFraction(exercise) {
+    if (!exercise) return 0;
+    const lib = getExerciseById(exercise.id) || exercise;
+    const n = String(lib.name || exercise.name || exercise.id || '').toLowerCase().replace(/_/g, ' ');
+    const eq = String(lib.equipment || exercise.equipment || '').toLowerCase();
+    if (eq !== 'bodyweight' && eq !== 'none' && !isAssistedLift(n)) return 0;
+    const has = (...words) => words.every(w => n.includes(w));
+    if (has('chin tuck') || has('neck') || has('cervical') || has('crane')) return 0;
+    if (has('australian')) return 0.55;
+    if (has('pull', 'up') || has('chin', 'up') || has('muscle', 'up')) return 1;
+    if (has('dip') && !has('hip')) return 1;
+    if (has('handstand')) return 1;
+    if (has('pistol') || has('single', 'leg', 'squat')) return 0.95;
+    if (has('jump', 'squat')) return 0.9;
+    if (has('box', 'jump') || has('broad', 'jump')) return 1;
+    if (has('burpee')) return 0.85;
+    if (has('calf', 'raise')) return 0.9;
+    if (has('squat') && (has('air') || has('bodyweight') || (!has('weighted') && !has('barbell')))) return 0.8;
+    if (has('step', 'up') || has('lunge')) return 0.85;
+    if (has('push', 'up')) return has('decline') ? 0.75 : has('pike') ? 0.7 : 0.65;
+    if (has('row') && (has('inverted') || has('ring'))) return 0.55;
+    if (has('glute', 'bridge') || has('hip', 'thrust')) return 0.5;
+    if (has('hanging', 'leg', 'raise')) return 0.5;
+    if (has('nordic')) return 0.6;
+    if (has('back', 'extension')) return 0.35;
+    if (has('plank')) return 0.4;
+    if (has('stretch') || has('mobility') || has('yoga')) return 0;
+    return 0.5;
+}
+
+// What was really lifted per rep, never below zero.
+function effectiveLoad(exercise, logged) {
+    const w = Number(logged) || 0;
+    const frac = bodyweightLoadFraction(exercise);
+    if (frac <= 0) return Math.max(0, w);
+    const body = Number(workoutData.user && workoutData.user.weight) || 0;
+    const added = isAssistedLift(exercise.name || exercise.id) ? -Math.abs(w) : w;
+    return Math.max(0, body * frac + added);
+}
+
+// Load used for volume. Older entries have no effectiveWeight, so they keep
+// the number that was typed at the time.
+function loggedLoad(actual) {
+    if (!actual) return 0;
+    return typeof actual.effectiveWeight === 'number' ? actual.effectiveWeight : (Number(actual.weight) || 0);
+}
+
+function loadLabel(exercise, logged) {
+    const w = Number(logged) || 0;
+    if (bodyweightLoadFraction(exercise) <= 0) return `${w} lbs`;
+    if (w === 0) return 'Bodyweight';
+    if (w < 0 || isAssistedLift(exercise.name || exercise.id)) return `${Math.abs(w)} lbs help`;
+    return `Bodyweight + ${w} lbs`;
+}
+
 function classifyExerciseForCoach(exercise) {
     if (!exercise) return 'weighted';
     if (exercise.noFatigue || exercise.prescriptionType === 'time') return 'timed';
@@ -35773,8 +35839,8 @@ function generateExercisePrescription(exercise, phaseMultiplier = 1.0) {
         exercise.prescribed = {
             sets: targetSets,
             reps: `${repLow}-${repHigh}`,
-            weight: prescribedWeight,
-            weightMax: exercise._fiberMax || null
+            weight: bodyweightLoadFraction(exercise) > 0 ? 0 : prescribedWeight,
+            weightMax: bodyweightLoadFraction(exercise) > 0 ? null : (exercise._fiberMax || null)
         };
         delete exercise._fiberMax;
         if (exercise.prescriptionType === 'time') {
@@ -35816,6 +35882,28 @@ function generateExercisePrescription(exercise, phaseMultiplier = 1.0) {
         exercise.prescribed = { sets: drillSets, reps: libReps, weight: null };
         if (exercise.defaultDuration) exercise.prescribed.duration = exercise.defaultDuration;
         exercise.progressionNotes = 'Athletic drill — every rep crisp. Only add load when form is perfect on all sets.';
+        return exercise;
+    }
+
+    // ---- 3d. Bodyweight moves with no added weight: progress reps, then help ----
+    if (bodyweightLoadFraction(exercise) > 0 && !(sameExerciseHistory && lastSession && lastSession.weight > 0)) {
+        const planned = exercise.prescribed || {};
+        let bwSets = planned.sets || exercise.defaultSets || 3;
+        let bwReps = parseInt(planned.reps || exercise.defaultReps || '8') || 8;
+        let load = 0;
+        if (sameExerciseHistory && lastSession && lastSession.reps) {
+            const done = Array.isArray(lastSession.reps) ? Math.max(...lastSession.reps) : Number(lastSession.reps);
+            const effort = (Array.isArray(lastSession.rpe) ? lastSession.rpe[0] : lastSession.rpe) || 7;
+            bwSets = lastSession.sets || bwSets;
+            load = Math.min(0, Number(lastSession.weight) || 0);
+            bwReps = Math.min(20, Math.max(1, (done || bwReps) + (effort >= 9 ? -1 : effort <= 7 ? 1 : 0)));
+            // Strong at 12 reps with help: take 5 lbs of help away.
+            if (load < 0 && bwReps > 12) { load = Math.min(0, load + 5); bwReps = 8; }
+        }
+        exercise.prescribed = { sets: bwSets, reps: `${Math.max(1, bwReps - 1)}-${bwReps + 1}`, weight: load, weightMax: null };
+        exercise.progressionNotes = load < 0
+            ? `Use about ${Math.abs(load)} lbs of help. Reach 12 clean reps, then use less.`
+            : 'Bodyweight only. Add a rep when it feels easy. Use a band or machine if you need help.';
         return exercise;
     }
 
@@ -35864,6 +35952,10 @@ function generateExercisePrescription(exercise, phaseMultiplier = 1.0) {
     // Determine 1RM (history stores reps as an array — normalize first, the
     // raw-array arithmetic here used to silently NaN out to the bodyweight fallback)
     let oneRM = workoutData.exercises[exercise.id]?.tested1RM;
+    if (oneRM > 0 && bodyweightLoadFraction(exercise) > 0) {
+        // a tested bodyweight max includes your body; this step needs added weight
+        oneRM = Math.max(0, oneRM - effectiveLoad(exercise, 0));
+    }
     if (!oneRM || oneRM <= 0) {
         const lastRepsFor1RM = Array.isArray(lastSession.reps) ? Math.max(...lastSession.reps) : lastSession.reps;
         oneRM = lastSession.weight * (1 + lastRepsFor1RM / 30);
@@ -36114,6 +36206,9 @@ function recalcExerciseFromWeight(index, newWeight) {
 
     const parsed = parseFloat(newWeight);
     if (isNaN(parsed) || parsed < 0) return; // ignore invalid
+
+    // 0 on a bodyweight move means "no added weight": nothing to recalculate
+    if (parsed === 0 && bodyweightLoadFraction(exercise) > 0) return;
 
     // Update the prescribed weight
     exercise.prescribed.weight = parsed;
@@ -36836,7 +36931,7 @@ async function savePeriodData() {
             notes: ''
         }
     };
-    /* GAS removed */ (function(){})( {
+    /* GAS removed */ (function(){ return Promise.resolve(); })( {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(periodPayload)
@@ -38222,7 +38317,10 @@ function rebuildFatigueFromHistory() {
     // Update the last decay timestamp
     workoutData.lastFatigueDecay = new Date().toISOString();
 }
-    function estimate1RM(weight, reps) {
+    function estimate1RM(weight, reps, exerciseId) {
+        // Bodyweight moves: the load is your body plus or minus what was logged.
+        const ex = exerciseId ? getExerciseById(exerciseId) : null;
+        if (ex && bodyweightLoadFraction(ex) > 0) weight = effectiveLoad(ex, weight);
         if (!weight || weight <= 0) return 0; // bodyweight or no data
         // Epley formula: 1RM = weight * (1 + reps/30)
         return weight * (1 + reps / 30);
@@ -38462,8 +38560,8 @@ function calculateOverallStrengthProgress() {
                 if (!entry.reps || entry.reps.length === 0) continue;
 
                 let effectiveWeight = entry.weight;
-                if (effectiveWeight === 0 && isBodyweight) {
-                    effectiveWeight = userWeight;
+                if (effectiveWeight <= 0 && isBodyweight) {
+                    effectiveWeight = userWeight + effectiveWeight;
                 }
                 if (!effectiveWeight || effectiveWeight <= 0) continue;
 
@@ -38937,7 +39035,7 @@ function createExerciseElement(exercise, index) {
     if (isLogged) {
         // *** SHOW THE ACTUAL LOGGED DATA ***
         const actual = exercise.actual;
-        const weightStr = actual.weight ? `${actual.weight} lbs` : '—';
+        const weightStr = (actual.weight || typeof actual.effectiveWeight === 'number') ? loadLabel(exercise, actual.weight) : '—';
         let repsOrDuration = '—';
         if (actual.reps && actual.reps.length) {
             repsOrDuration = actual.reps.join(', ') + ' reps';
@@ -39993,9 +40091,11 @@ function createPerformanceForm(index, exercise) {
     // ==================== WEIGHT INPUT ====================
     // Determine default weight: actual > draft > prescribed
     let defaultWeight = '';
-    if (hasActual && exercise.actual.weight) defaultWeight = exercise.actual.weight;
+    const usesBodyweight = bodyweightLoadFraction(exercise) > 0;
+    const assistedLift = usesBodyweight && isAssistedLift(exercise.name || exercise.id);
+    if (hasActual && (exercise.actual.weight || usesBodyweight)) defaultWeight = exercise.actual.weight;
     else if (draft && draft.weight !== undefined) defaultWeight = draft.weight;
-    else defaultWeight = exercise.prescribed.weight || '';
+    else defaultWeight = assistedLift ? Math.abs(exercise.prescribed.weight || 0) : (exercise.prescribed.weight || (usesBodyweight ? 0 : ''));
 
     // Fiber-aware weight hint: the textbox holds the min-side suggestion and
     // the label shows "max: X lbs". Typing above the ceiling flips the hint to
@@ -40005,15 +40105,31 @@ function createPerformanceForm(index, exercise) {
     const weightGroup = document.createElement('div');
     weightGroup.className = 'form-group';
     weightGroup.innerHTML = `
-        <label>Weight (lbs):${fiberMax !== null ? ` <span id="fiberMaxHint_${index}" style="font-weight:600; color:var(--gray-500);">max: ${fiberMax} lbs</span>` : ''}</label>
+        <label for="prescribedWeight_${index}">${assistedLift ? 'Help from band or machine (lbs):' : usesBodyweight ? 'Added weight (lbs):' : 'Weight (lbs):'}${fiberMax !== null ? ` <span id="fiberMaxHint_${index}" style="font-weight:600; color:var(--gray-500);">max: ${fiberMax} lbs</span>` : ''}</label>
         <input type="number" id="prescribedWeight_${index}" class="weight-input"
-               value="${defaultWeight}" step="2.5" min="0"
+               value="${defaultWeight}" step="2.5" ${usesBodyweight && !assistedLift ? '' : 'min="0"'}
                style="width: 100%; min-height: 48px; font-size: 16px;"
+               ${usesBodyweight ? `aria-describedby="loadHint_${index}"` : ''}
                oninput="debouncedWeightChange(${index}, this.value)">
+        ${usesBodyweight ? `<div id="loadHint_${index}" style="font-size:0.85rem; color:var(--gray-600); margin-top:4px;"></div>` : ''}
     `;
     form.appendChild(weightGroup);
     const weightInput = weightGroup.querySelector('input');
-    attachLoggerStepper(weightInput, 2.5, { min: 0 }); // P5P6: ±2.5 lbs, hold to repeat
+    attachLoggerStepper(weightInput, 2.5, { min: usesBodyweight && !assistedLift ? -500 : 0 }); // P5P6: ±2.5 lbs, hold to repeat
+    const updateLoadHint = () => {
+        const el = document.getElementById(`loadHint_${index}`);
+        if (!el) return;
+        const typed = parseFloat(weightInput.value) || 0;
+        const body = Number(workoutData.user && workoutData.user.weight) || 0;
+        const lifted = body > 0
+            ? ` You lift about ${Math.round(effectiveLoad(exercise, typed))} lbs.`
+            : ' Add your body weight in Settings to count it.';
+        if (assistedLift) el.textContent = `0 means no help.${lifted}`;
+        else if (typed < 0) el.textContent = `${Math.abs(typed)} lbs of help.${lifted}`;
+        else el.textContent = `${typed === 0 ? 'Bodyweight only. Go below 0 for band or machine help.' : loadLabel(exercise, typed) + '.'}${lifted}`;
+    };
+    updateLoadHint();
+    weightInput.addEventListener('input', updateLoadHint);
     weightInput.addEventListener('input', () => {
         const hint = document.getElementById(`fiberMaxHint_${index}`);
         if (hint && fiberMax !== null) {
@@ -40671,14 +40787,19 @@ function saveExercisePerformance(index) {
     if (!exercise) return;
 
     const weightInput = document.getElementById(`prescribedWeight_${index}`);
-    const weight = weightInput ? parseFloat(weightInput.value) : exercise.prescribed.weight;
+    let weight = weightInput ? parseFloat(weightInput.value) : exercise.prescribed.weight;
+    const presType = exercise.prescriptionType || 'reps';
+    const usesBodyweight = bodyweightLoadFraction(exercise) > 0;
+    // Timed work (planks, stretches) and bodyweight moves need no weight.
+    const weightOptional = usesBodyweight || presType === 'time' ||
+        String((getExerciseById(exercise.id) || exercise).equipment || '').toLowerCase() === 'bodyweight';
+    if (weightOptional && (weight === undefined || weight === null || isNaN(weight))) weight = 0;
 
-    if (isNaN(weight) || weight <= 0) {
+    if (isNaN(weight) || (weight <= 0 && !weightOptional) || (weight < 0 && !usesBodyweight)) {
         showNotification('Please enter a valid weight', 'warning');
         return;
     }
 
-    const presType = exercise.prescriptionType || 'reps';
     let setsCompleted = 0;
     let repsArray = [];
     let durationsArray = [];
@@ -40776,6 +40897,7 @@ function saveExercisePerformance(index) {
         firstRPE: rpeArray.length ? rpeArray[0] : null,
         restEstimate: null
     };
+    if (usesBodyweight && presType !== 'time') actual.effectiveWeight = effectiveLoad(exercise, weight);
 
     if (presType === 'time') {
         actual.durations = durationsArray;
@@ -40783,7 +40905,7 @@ function saveExercisePerformance(index) {
     } else {
         actual.reps = repsArray;
         actual.rpe = rpeArray;
-        actual.volume = weight * repsArray.reduce((a,b) => a+b, 0);
+        actual.volume = loggedLoad(actual) * repsArray.reduce((a,b) => a+b, 0);
     }
 
     if (isFailure) {
@@ -40890,7 +41012,7 @@ if (allLogged) {
                 const actual = ex.actual;
                 if (actual.reps && actual.reps.length) {
                     const totalReps = actual.reps.reduce((a,b) => a+b, 0);
-                    totalVolume += actual.weight * totalReps;
+                    totalVolume += loggedLoad(actual) * totalReps;
                 } else if (actual.durations && actual.durations.length) {
                     totalVolume += actual.durations.reduce((a,b) => a+b, 0);
                 }
@@ -40955,7 +41077,7 @@ if (allLogged) {
               historyEntry.reps = actual.reps;
               // Calculate volume (weight * total reps)
               const totalReps = actual.reps.reduce((a, b) => a + b, 0);
-              historyEntry.volume = actual.weight * totalReps;
+              historyEntry.volume = loggedLoad(actual) * totalReps;
               // Update best weight / reps if applicable
               let p5NewBestTxt = '';
               if (actual.weight > (exData.bestWeight || 0)) {
@@ -41440,7 +41562,7 @@ async function completeWorkout() {
         name: workoutData.user.name || 'User',
         data: completedWorkout
     };
-    /* GAS removed */ (function(){})( {
+    /* GAS removed */ (function(){ return Promise.resolve(); })( {
         method: 'POST',
         mode: 'no-cors',
         headers: { 'Content-Type': 'text/plain' },
@@ -41801,7 +41923,7 @@ function toggleHistoryDetail(row) {
     if (workout.exercises && workout.exercises.length) {
         workout.exercises.forEach((ex, exIndex) => {
             const actual = ex.actual 
-                ? `(Actual: ${ex.actual.weight} lbs, reps: ${ex.actual.reps ? ex.actual.reps.join(', ') : 'N/A'}, RPE: ${ex.actual.rpe || 'N/A'})` 
+                ? `(Actual: ${loadLabel(ex, ex.actual.weight)}, reps: ${ex.actual.reps ? ex.actual.reps.join(', ') : 'N/A'}, RPE: ${ex.actual.rpe || 'N/A'})` 
                 : '(Not logged)';
             const fixBtn = ex.actual 
                 ? `<button class="fix-log-btn" onclick="event.stopPropagation(); openFixModal('${workoutId}', ${exIndex})">🔧 Fix</button>` 
@@ -42592,9 +42714,9 @@ function calculateSystemicRecoveryFactor() {
                             totalVolume += actual.durations.reduce((a, b) => a + b, 0);
                         }
                     } else {
-                        if (actual.weight && actual.reps) {
+                        if (loggedLoad(actual) > 0 && actual.reps) {
                             const totalReps = actual.reps.reduce((a, b) => a + b, 0);
-                            totalVolume += actual.weight * totalReps;
+                            totalVolume += loggedLoad(actual) * totalReps;
                         }
                     }
                     totalSets += actual.sets || 0;
@@ -42793,7 +42915,7 @@ function sanitizeExerciseMu() {
             if (ex.history && ex.history.length > 0) {
                 let best1RM = 0;
                 ex.history.forEach(entry => {
-                    if (entry.weight && entry.reps && entry.reps.length) {
+                    if (entry.weight > 0 && entry.reps && entry.reps.length) {
                         const bestReps = Math.max(...entry.reps);
                         const est = entry.weight * (1 + bestReps / 30);
                         if (est > best1RM) best1RM = est;
@@ -44034,7 +44156,7 @@ workoutData.user.settings.muscleCoupling = muscleCoupling;
     }
   };
 
-  /* GAS removed */ (function(){})( {
+  /* GAS removed */ (function(){ return Promise.resolve(); })( {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
@@ -44476,7 +44598,7 @@ async function attemptRecovery(oldDeviceId, newDeviceId, importedData) {
         data: { profile: importedData.user ? { name: importedData.user.name, birthDate: importedData.user.birthDate } : null }
     };
     try {
-        await /* GAS removed */ (function(){})( {
+        await /* GAS removed */ (function(){ return Promise.resolve(); })( {
             method: 'POST',
             mode: 'no-cors',
             headers: { 'Content-Type': 'text/plain' },
@@ -44725,7 +44847,7 @@ function calculateGripStrengthScore() {
             if (exData.history && exData.history.length > 0) {
                 let best1RM = 0;
                 exData.history.forEach(entry => {
-                    if (entry.weight && entry.reps && entry.reps.length > 0) {
+                    if (entry.weight > 0 && entry.reps && entry.reps.length > 0) {
                         const maxReps = Math.max(...entry.reps);
                         const estimated = estimate1RM(entry.weight, maxReps);
                         if (estimated > best1RM) best1RM = estimated;
@@ -45926,7 +46048,7 @@ function calculateStreak() {
     function calculateVolume(performance) {
         if (!performance.reps || performance.reps.length === 0) return 0;
         const avgReps = performance.reps.reduce((a, b) => a + b, 0) / performance.reps.length;
-        return performance.weight * performance.sets * avgReps;
+        return loggedLoad(performance) * performance.sets * avgReps;
     }
 
 function calculateAverageRPE(workout) {
@@ -47101,7 +47223,8 @@ function openFixModal(workoutId, exerciseIndex) {
         </div>
         <div class="form-group">
             <label>Weight (lbs):</label>
-            <input type="number" id="fixWeight" value="${weight}" step="2.5" min="0" style="min-height: 44px;">
+            <input type="number" id="fixWeight" value="${weight}" step="2.5" ${bodyweightLoadFraction(exercise) > 0 ? '' : 'min="0"'} style="min-height: 44px;">
+            ${bodyweightLoadFraction(exercise) > 0 ? '<small>0 = bodyweight, minus = help from a band or machine</small>' : ''}
         </div>
         <div class="form-group">
             <label>Reps (comma separated, e.g., 8, 8, 7, 6):</label>
@@ -47136,7 +47259,8 @@ function saveFixLog() {
     const notes = document.getElementById('fixNotes').value.trim();
 
     // Validation
-    if (isNaN(weight) || weight <= 0) {
+    const usesBodyweight = bodyweightLoadFraction(exercise) > 0;
+    if (isNaN(weight) || (weight <= 0 && !usesBodyweight)) {
         showNotification('Please enter a valid weight.', 'warning');
         return;
     }
@@ -47152,17 +47276,18 @@ function saveFixLog() {
 
     // Update the actual object
     exercise.actual.weight = weight;
+    if (usesBodyweight) exercise.actual.effectiveWeight = effectiveLoad(exercise, weight);
     exercise.actual.reps = reps;
     exercise.actual.rpe = rpe;
     exercise.actual.notes = notes;
 
     // Recalc 1RM for this exercise
     const bestReps = Math.max(...reps);
-    updateRecursive1RM(exercise.id, weight, bestReps, rpe);
+    if (weight > 0) updateRecursive1RM(exercise.id, weight, bestReps, rpe);
 
     // Recalc fatigue (using total volume)
     const totalReps = reps.reduce((a, b) => a + b, 0);
-    updateMuscleFatigue(exercise.id, weight, totalReps, rpe, workout.date);
+    updateMuscleFatigue(exercise.id, loggedLoad(exercise.actual), totalReps, rpe, workout.date);
 
     // Recalc workout summary (volume, RPE)
     recalcWorkoutSummary(workout);
@@ -47188,7 +47313,7 @@ function recalcWorkoutSummary(workout) {
             const actual = ex.actual;
             if (actual.reps && actual.reps.length > 0) {
                 const repsTotal = actual.reps.reduce((a, b) => a + b, 0);
-                totalVolume += actual.weight * repsTotal;
+                totalVolume += loggedLoad(actual) * repsTotal;
                 if (actual.rpe) {
                     totalRPE += actual.rpe;
                     rpeCount++;
