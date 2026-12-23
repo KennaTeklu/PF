@@ -35502,6 +35502,39 @@ const EXERCISE_COACHES = {
         stallSessionsForDeload: 4, deloadFactor: 0.90,
         envelope: { minSets: 2, maxSets: 5, maxReps: 20, maxPct1RM: 0.60, minLoad: 2.5 },
         note: 'This muscle grows on reps and tension, not heavy swings — keep it light and strict.'
+    },
+    // Coaches written from published studies. Same numbers as the Android and iPhone apps.
+    'nordic_hamstring_curl': {
+        id: 'study-nordic-hamstring-curl-coach', voice: 'Nordic coach',
+        needs1RM: false, progressionFactor: 1.0,
+        stallSessionsForDeload: 99, deloadFactor: 0.85,
+        envelope: { minSets: 1, maxSets: 3, maxReps: 12, minLoad: 0 },
+        dose: { start: { sets: 2, reps: '5' }, build: { sets: 3, reps: '8-12' }, source: 'Petersen 2011 trial, 942 soccer players', url: 'https://pubmed.ncbi.nlm.nih.gov/21825112/' },
+        note: 'Slow the fall for as long as you can, then push back up with your hands. Expect sore hamstrings at first.'
+    },
+    'nordic_curl_(eccentric': {
+        id: 'study-nordic-curl-eccentric-coach', voice: 'Nordic coach',
+        needs1RM: false, progressionFactor: 1.0,
+        stallSessionsForDeload: 99, deloadFactor: 0.85,
+        envelope: { minSets: 1, maxSets: 3, maxReps: 12, minLoad: 0 },
+        dose: { start: { sets: 2, reps: '5' }, build: { sets: 3, reps: '8-12' }, source: 'Petersen 2011 trial, 942 soccer players', url: 'https://pubmed.ncbi.nlm.nih.gov/21825112/' },
+        note: 'Slow the fall for as long as you can, then push back up with your hands. Expect sore hamstrings at first.'
+    },
+    'copenhagen_adduction_(knee': {
+        id: 'study-copenhagen-knee-coach', voice: 'Groin coach',
+        needs1RM: false, progressionFactor: 1.0,
+        stallSessionsForDeload: 99, deloadFactor: 0.85,
+        envelope: { minSets: 1, maxSets: 3, maxReps: 12, minLoad: 0 },
+        dose: { build: { sets: 2, reps: '7-10' }, eachSide: true, source: 'What professional soccer teams report doing (Stensø 2022)', url: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC9454074/' },
+        note: 'The easier version. Move to foot support when all reps are clean.'
+    },
+    'copenhagen_adduction_(foot': {
+        id: 'study-copenhagen-foot-coach', voice: 'Groin coach',
+        needs1RM: false, progressionFactor: 1.0,
+        stallSessionsForDeload: 99, deloadFactor: 0.85,
+        envelope: { minSets: 1, maxSets: 3, maxReps: 12, minLoad: 0 },
+        dose: { build: { sets: 2, reps: '7-10' }, eachSide: true, source: 'What professional soccer teams report doing (Stensø 2022)', url: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC9454074/' },
+        note: 'The hard version. Use knee support if your hips drop.'
     }
 };
 
@@ -35688,6 +35721,19 @@ function generateExercisePrescription(exercise, phaseMultiplier = 1.0) {
     const user = workoutData.user;
     const historyArray = record.history || [];
     const sameExerciseHistory = historyArray.length > 0;
+
+    // ---- 0. Coaches with a published dose use it as written ----
+    const studyCoach = getExerciseCoach(exercise);
+    if (studyCoach.dose) {
+        const past = historyArray.filter(h => h && !h.skipped);
+        const last = past[past.length - 1];
+        const dose = (!last && studyCoach.dose.start) || studyCoach.dose.build;
+        const lastEffort = last ? ((Array.isArray(last.rpe) ? last.rpe[0] : last.rpe) || 7) : 7;
+        const sets = lastEffort >= 9 ? Math.max(1, dose.sets - 1) : dose.sets;
+        exercise.prescribed = { sets: sets, reps: dose.reps, weight: 0, weightMax: null };
+        exercise.progressionNotes = `[${studyCoach.voice}] ${studyCoach.note}${studyCoach.dose.eachSide ? ' Do each side.' : ''} Source: ${studyCoach.dose.source}.`;
+        return exercise;
+    }
 
     // ---- 1. Try to get last session for this specific exercise ----
     let lastSession = null;
