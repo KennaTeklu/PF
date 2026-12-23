@@ -8819,7 +8819,13 @@ function enhanceExerciseWithDerivation(exercise) {
       
       // ========== TEST RESULT PROCESSING ==========
 async function processTestResult(exerciseId, weight, reps) {
-    if (reps < 1 || reps > 15) {
+    const numericWeight = Number(weight);
+    const numericReps = Number(reps);
+    if (!Number.isFinite(numericWeight) || numericWeight < 0) {
+        await Swal.fire({ title: 'Invalid Weight', text: 'Weight must be 0 or greater. Use 0 for bodyweight exercises.', icon: 'error', confirmButtonText: 'OK' });
+        return null;
+    }
+    if (!Number.isFinite(numericReps) || numericReps < 1 || numericReps > 15) {
         await Swal.fire({
             title: 'Invalid Reps',
             text: 'Reps must be between 1 and 15 for accurate 1RM estimation.',
@@ -8829,8 +8835,14 @@ async function processTestResult(exerciseId, weight, reps) {
         return null;
     }
 
-    // Estimate 1RM using Epley formula
-    const epley = weight * (1 + reps / 30);
+    // Estimate 1RM using Epley; zero means bodyweight for bodyweight movements.
+    const epley = estimate1RM(numericWeight, numericReps, exerciseId);
+    if (epley <= 0) {
+        await Swal.fire({ title: 'Bodyweight Required', text: 'Add Current Body Weight in Settings before testing a zero-load bodyweight movement.', icon: 'info', confirmButtonText: 'OK' });
+        return null;
+    }
+    weight = numericWeight;
+    reps = numericReps;
     const estimated1RM = epley;
 
     const record = getOrCreateExerciseRecord(exerciseId);
@@ -37664,6 +37676,45 @@ async function loadSampleData() {
     }, 1000);
 }
 
+// P4 QUALITY GATE: defensive boundaries for user-controlled JSON and numeric input.
+const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
+const IMPORT_RESERVED_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+function assertSafeImportObject(value, label, depth = 0) {
+    if (depth > 8) throw new Error(`${label} is nested too deeply.`);
+    if (value === null || typeof value !== 'object') throw new Error(`${label} must be an object.`);
+    if (Array.isArray(value)) {
+        if (value.length > 10000) throw new Error(`${label} contains too many entries.`);
+        value.forEach((item) => {
+            if (item && typeof item === 'object') assertSafeImportObject(item, label, depth + 1);
+        });
+        return value;
+    }
+    for (const [key, child] of Object.entries(value)) {
+        if (IMPORT_RESERVED_KEYS.has(key)) throw new Error(`Unsupported reserved key: ${key}`);
+        if (key.length > 200) throw new Error(`${label} contains an excessively long key.`);
+        if (child && typeof child === 'object') assertSafeImportObject(child, label, depth + 1);
+    }
+    return value;
+}
+function parseBoundedJson(raw, label) {
+    if (typeof raw !== 'string' || !raw.trim()) throw new Error(`${label} is empty.`);
+    if (new Blob([raw]).size > MAX_IMPORT_BYTES) throw new Error(`${label} is too large. Maximum size is 10 MB.`);
+    let parsed;
+    try { parsed = JSON.parse(raw); } catch (e) { throw new Error(`Invalid JSON: ${e.message}`); }
+    return assertSafeImportObject(parsed, label);
+}
+function csvCell(value) {
+    const text = value == null ? '' : String(value);
+    // Prefix spreadsheet formula starters so exported CSV cannot execute formulas.
+    const safe = /^[=+\-@]/.test(text) ? `'${text}` : text;
+    return `"${safe.replace(/"/g, '""')}"`;
+}
+function isBodyweightExercise(exerciseId) {
+    const exercise = getExerciseById(exerciseId);
+    const name = String(exercise?.name || '').toLowerCase();
+    return exercise?.equipment === 'bodyweight' || /pull|push|dip|chin|squat|plank/.test(name);
+}
+
 async function processImport() {
     // 1. Close the import modal first
     closeModal('importModal');
@@ -37697,18 +37748,8 @@ async function processImport() {
             throw new Error('No file or JSON data provided.');
         }
 
-        // Parse JSON
-        let importData;
-        try {
-            importData = JSON.parse(rawData);
-        } catch (e) {
-            throw new Error(`Invalid JSON: ${e.message}`);
-        }
-
-        // Basic validation (optional but helpful)
-        if (!importData || typeof importData !== 'object') {
-            throw new Error('Imported data must be a JSON object.');
-        }
+        // Parse with size, depth, and prototype-pollution boundaries.
+        const importData = parseBoundedJson(rawData, 'Workout data');
 
         // Use your existing loadData function (clears everything and loads new data)
         loadData(importData);
@@ -37752,7 +37793,8 @@ async function processExerciseImport() {
         const reader = new FileReader();
         reader.onload = async function(e) {
             try {
-                const data = JSON.parse(e.target.result);
+                const data = parseBoundedJson(e.target.result, 'Exercise library');
+                if (Array.isArray(data) || Object.keys(data).length > 5000) throw new Error('Exercise library contains too many entries.');
                 importExerciseLibrary(data);
                 showLoading(false);
                 showNotification("Exercise library imported successfully!");
@@ -37770,7 +37812,8 @@ async function processExerciseImport() {
         reader.readAsText(file);
     } else if (jsonInput) {
         try {
-            const data = JSON.parse(jsonInput);
+            const data = parseBoundedJson(jsonInput, 'Exercise library');
+            if (Array.isArray(data) || Object.keys(data).length > 5000) throw new Error('Exercise library contains too many entries.');
             importExerciseLibrary(data);
             showLoading(false);
             showNotification("Exercise library imported successfully!");
@@ -37796,7 +37839,13 @@ async function processExerciseImport() {
 }
 
     function importExerciseLibrary(data) {
-        Object.assign(workoutProgram.exercises, data);
+        if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Exercise library must be an object keyed by exercise id.');
+        const safeEntries = Object.entries(data).filter(([id, exercise]) => {
+            if (IMPORT_RESERVED_KEYS.has(id) || !exercise || typeof exercise !== 'object') return false;
+            return typeof exercise.name === 'string' && exercise.name.trim().length > 0;
+        });
+        if (!safeEntries.length) throw new Error('No valid exercises were found.');
+        for (const [id, exercise] of safeEntries) workoutProgram.exercises[id] = { ...exercise, id };
         showNotification(`Imported ${Object.keys(data).length} exercises`);
         saveToLocalStorage();
     }
@@ -41545,16 +41594,16 @@ function saveNotesInline(workoutId, notes) {
       }
 
     function exportHistoryCSV() {
-        let csvContent = "Date,Workout Type,Exercises Completed,Total Volume,Average RPE\n";
+        let csvContent = ['Date,Workout Type,Exercises Completed,Total Volume,Average RPE'];
         workoutData.workouts.forEach(workout => {
             const date = new Date(workout.date).toLocaleDateString();
             const completed = workout.exercises?.filter(ex => ex.actual && !ex.skipped).length || 0;
             const total = workout.exercises?.length || 0;
             const volume = workout.summary?.totalVolume || 0;
             const rpe = workout.summary?.averageRPE || '';
-            csvContent += `"${date}","${workout.name || workout.type}","${completed}/${total}","${volume}","${rpe}"\n`;
+            csvContent.push([date, workout.name || workout.type, `${completed}/${total}`, volume, rpe].map(csvCell).join(','));
         });
-        const blob = new Blob([csvContent], { type: 'text/csv' });
+        const blob = new Blob([csvContent.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' });
         const url = window.URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
