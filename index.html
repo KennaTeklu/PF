@@ -8857,7 +8857,8 @@ async function processTestResult(exerciseId, weight, reps) {
     // Estimate 1RM using Epley; zero means bodyweight for bodyweight movements.
     const epley = estimate1RM(numericWeight, numericReps, exerciseId);
     if (epley <= 0) {
-        await Swal.fire({ title: 'Bodyweight Required', text: 'Add Current Body Weight in Settings before testing a zero-load bodyweight movement.', icon: 'info', confirmButtonText: 'OK' });
+        const usesBody = bodyweightLoadFraction(getExerciseById(exerciseId)) > 0;
+        await Swal.fire({ title: usesBody ? 'Body weight needed' : 'Enter a weight', text: usesBody ? 'Add your current body weight in Settings, then test this move again.' : 'Type the weight you lifted. 0 only works for bodyweight moves.', icon: 'info', confirmButtonText: 'OK' });
         return null;
     }
     weight = numericWeight;
@@ -35313,6 +35314,7 @@ function humpSets(intensity, muscleType, workouts, express) {
 function isBodyweightOnlyExercise(exercise) {
     if (!exercise) return false;
     if ((exercise.equipment || '').toLowerCase() === 'bodyweight') return true;
+    if (bodyweightLoadFraction(exercise) > 0) return true; // band- and machine-assisted lifts
     const id = exercise.id || (exercise.name || '').toLowerCase().replace(/\s/g, '_');
     return /^(bodyweight|pull_up|chin_up|push_up|dip|plank|hanging|assisted)/.test(id);
 }
@@ -36220,7 +36222,7 @@ function recalcExerciseFromWeight(index, newWeight) {
     if (isNaN(parsed) || parsed < 0) return; // ignore invalid
 
     // 0 on a bodyweight move means "no added weight": nothing to recalculate
-    if (parsed === 0 && bodyweightLoadFraction(exercise) > 0) return;
+    if (bodyweightLoadFraction(exercise) > 0 && (parsed === 0 || isAssistedLift(exercise.name || exercise.id))) return;
 
     // Update the prescribed weight
     exercise.prescribed.weight = parsed;
@@ -40105,7 +40107,7 @@ function createPerformanceForm(index, exercise) {
     let defaultWeight = '';
     const usesBodyweight = bodyweightLoadFraction(exercise) > 0;
     const assistedLift = usesBodyweight && isAssistedLift(exercise.name || exercise.id);
-    if (hasActual && (exercise.actual.weight || usesBodyweight)) defaultWeight = exercise.actual.weight;
+    if (hasActual && (exercise.actual.weight || usesBodyweight)) defaultWeight = assistedLift ? Math.abs(exercise.actual.weight) : exercise.actual.weight;
     else if (draft && draft.weight !== undefined) defaultWeight = draft.weight;
     else defaultWeight = assistedLift ? Math.abs(exercise.prescribed.weight || 0) : (exercise.prescribed.weight || (usesBodyweight ? 0 : ''));
 
@@ -40811,6 +40813,8 @@ function saveExercisePerformance(index) {
         showNotification('Please enter a valid weight', 'warning');
         return;
     }
+
+    if (usesBodyweight && isAssistedLift(exercise.name || exercise.id)) weight = -Math.abs(weight); // help is stored as minus
 
     let setsCompleted = 0;
     let repsArray = [];
@@ -60444,6 +60448,9 @@ P4.WorkoutCards = (function () {
         if (exId && typeof workoutData !== 'undefined' && workoutData.exercises) {
           var rec = workoutData.exercises[exId];
           needs1RM = !rec || !rec.tested1RM || rec.tested1RM <= 0;
+          var coachMeta = getExerciseById(exId);
+          /* stretches, bodyweight and isolation moves never need a max */
+          if (coachMeta && getExerciseCoach(coachMeta).needs1RM === false) needs1RM = false;
         }
       } catch (e) {}
 
@@ -61600,6 +61607,9 @@ P4.Wheel = (function () {
             if (ex && ex.id) {
               var rec = (typeof workoutData !== 'undefined' && workoutData.exercises) ? workoutData.exercises[ex.id] : null;
               needs1RM = !rec || !rec.tested1RM || rec.tested1RM <= 0;
+              var coachMeta = getExerciseById(ex.id);
+              /* stretches, bodyweight and isolation moves never need a max */
+              if (coachMeta && getExerciseCoach(coachMeta).needs1RM === false) needs1RM = false;
             }
           }
         } catch (e) {}
@@ -61833,6 +61843,9 @@ P4.Wheel = (function () {
             if (ex && ex.id) {
               var rec = (typeof workoutData !== 'undefined' && workoutData.exercises) ? workoutData.exercises[ex.id] : null;
               needs1RM = !rec || !rec.tested1RM || rec.tested1RM <= 0;
+              var coachMeta = getExerciseById(ex.id);
+              /* stretches, bodyweight and isolation moves never need a max */
+              if (coachMeta && getExerciseCoach(coachMeta).needs1RM === false) needs1RM = false;
             }
           }
         } catch (e) {}
@@ -64385,6 +64398,9 @@ P4.Wheel = (function () {
           if (ex && ex.id) {
             var rec = (typeof workoutData !== 'undefined' && workoutData.exercises) ? workoutData.exercises[ex.id] : null;
             needs1RM = !rec || !rec.tested1RM || rec.tested1RM <= 0;
+            var coachMeta = getExerciseById(ex.id);
+            /* stretches, bodyweight and isolation moves never need a max */
+            if (coachMeta && getExerciseCoach(coachMeta).needs1RM === false) needs1RM = false;
           }
         }
       } catch (e) {}
