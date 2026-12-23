@@ -33,3 +33,25 @@ This file is the handoff contract for the next contributor. The website is a loc
 - [ ] Browser smoke suite passes on desktop Chromium, iOS Safari, and Android Chrome.
 - [ ] No credentials, personal data, or generated build artifacts are committed.
 - [ ] Deploy, open the live site, complete one onboarding-to-logged-set flow, and record the URL/date in the release note.
+
+## Branch `ui-fitness-legal` (2026-12-23)
+
+Done:
+
+- The same loads count everywhere: 0 is bodyweight, a plus is added weight, a minus is help from a band or machine.
+- Four coaches written from published studies: two Nordic curls (Petersen 2011) and two Copenhagen adductions (Stensø 2022). The study notes, with what each study does not say, are in the Android repo under `sources/petersen-2011` and `sources/stenso-2022`.
+- Finishing a workout works again. It used to stop with an error after saving.
+- Bodyweight max tests work on the main page: 0 lbs on a pull-up uses body weight, 0 lbs on a bench press is refused.
+- Bodyweight, stretch and assisted moves no longer ask for a max test.
+
+To do:
+
+- [ ] The import limits and safe CSV export are only in `404.html`. People use `index.html`, so they need to go there too.
+- [ ] Decide if a streak should drop to zero after a long break. Today it stays until the next workout, in all three apps.
+
+### Next coaches: how to add one
+
+1. Pick one exercise. Find a study or book you can open and read.
+2. Write the numbers and what is missing in a source note. Do not fill gaps with guesses.
+3. Add it on Android first, then iPhone, then the website, with the same numbers.
+4. Add a test, run every test, then commit.
