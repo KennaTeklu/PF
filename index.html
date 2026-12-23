@@ -68654,6 +68654,10 @@ try { console.log('[P4] Bodyweight library registered:', Object.keys(window.P4_B
 .p4pp-warn { margin: 12px 0; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--p4-warn, #f59e0b); color: var(--p4-text); font-size: 14px; line-height: 1.5; }
 .p4pp-log { list-style: none; padding: 0; margin: 14px 0 0; }
 .p4pp-log li { font-size: 13px; padding: 8px 0; border-top: 1px solid var(--p4-hairline, rgba(148,163,184,.2)); color: var(--p4-text-2); }
+.p4pp-days { display: grid; grid-template-rows: repeat(7, 1fr); grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; max-width: 340px; margin-top: 14px; }
+.p4pp-days i { aspect-ratio: 1; border-radius: 4px; background: var(--p4-hairline-2, rgba(148,163,184,.25)); }
+.p4pp-days i.n1 { background: var(--p4-accent, #3b82f6); opacity: .65; }
+.p4pp-days i.n2 { background: var(--p4-accent, #3b82f6); }
 .p4pp-save { min-height: 44px; margin-top: 14px; }
 </style>
 <script id="p4-progress-plus-js">
@@ -68791,16 +68795,48 @@ try { console.log('[P4] Bodyweight library registered:', Object.keys(window.P4_B
       b.textContent = 'You logged ' + text + ' in the last 3 days. Skip any exercise that hurts. If the pain is sharp, getting worse, or not going away, see a doctor.';
     });
   }
+  /* Workouts per local day for the last n weeks, oldest first, weeks start Sunday. */
+  function dayKey(t){ var d = new Date(t); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function done(w){ return ((w && w.exercises) || []).some(function(ex){ return ex && ex.actual && !ex.skipped; }); }
+  function activity(workouts, now, weeks){
+    var count = {}, out = [], end = new Date(now), d;
+    (workouts || []).forEach(function(w){ var t = new Date(w && (w.dateCompleted || w.date)).getTime(); if (!isNaN(t) && done(w)) { var k = dayKey(t); count[k] = (count[k] || 0) + 1; } });
+    d = new Date(end.getFullYear(), end.getMonth(), end.getDate() - end.getDay() - 7 * (weeks - 1));
+    for (; d <= end; d.setDate(d.getDate() + 1)) out.push({ date: dayKey(d), n: count[dayKey(d)] || 0 });
+    return out;
+  }
+  function summary(w){
+    var lines = ((w && w.exercises) || []).filter(function(ex){ return ex && ex.actual && !ex.skipped; }).map(function(ex){
+      var a = ex.actual, name = ex.name || ex.id;
+      if (Array.isArray(a.durations) && a.durations.length) return name + ': ' + a.durations.map(function(s){ return s + 's'; }).join(', ');
+      if (Array.isArray(a.reps) && a.reps.length) return name + ': ' + a.reps.join(', ') + ' reps' + (+a.weight > 0 ? ' at ' + a.weight + ' lb' : '');
+      return name;
+    });
+    return 'My workout on ' + new Date(w.dateCompleted || w.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) + '\n' + lines.join('\n');
+  }
+  function renderDays(){
+    var days = activity(workoutData.workouts, Date.now(), 12), on = days.filter(function(d){ return d.n; }).length;
+    var last = (workoutData.workouts || []).filter(done).sort(function(a, b){ return new Date(b.dateCompleted || b.date) - new Date(a.dateCompleted || a.date); })[0];
+    document.getElementById('p4ppDays').innerHTML = '<div class="p4pp-days" role="img" aria-label="' + on + ' active days in the last 12 weeks">' + days.map(function(d){ return '<i class="n' + Math.min(d.n, 2) + '" title="' + d.date + ': ' + d.n + (d.n === 1 ? ' workout' : ' workouts') + '"></i>'; }).join('') + '</div><p class="p4pp-note">' + on + (on === 1 ? ' active day' : ' active days') + ' in the last 12 weeks. Each column is a week.</p>' +
+      (last ? '<button type="button" class="btn btn-outline p4pp-save">Share last workout</button>' : '');
+    if (last) document.querySelector('#p4ppDays button').addEventListener('click', function(){ share(summary(last)); });
+  }
+  async function share(text){
+    var say = function(m, k){ if (window.P4 && P4.toast) P4.toast(m, k); };
+    if (navigator.share) { try { await navigator.share({ text: text }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+    try { await navigator.clipboard.writeText(text); say('Workout copied. Paste it anywhere.', 'ok'); }
+    catch (e) { say('Could not share or copy the workout.', 'warn'); }
+  }
   function mount(){
     if (document.getElementById('p4ppLoad')) return true;
     var g = document.querySelector('#progress-section .chart-grid'); if (!g) return false;
     var d = document.createElement('div'); d.className = 'chart-grid'; d.style.marginTop = '20px';
     var card = function(icon, title, sub, id){ return '<div class="chart-card"><div class="p6-hero-head"><h3><i class="fas ' + icon + '"></i> ' + title + '</h3><span class="p6-hero-sub">' + sub + '</span></div><div id="' + id + '"></div></div>'; };
-    d.innerHTML = card('fa-gauge-high', 'Training Load', 'This week vs your usual', 'p4ppLoad') + card('fa-code-compare', 'Compare Exercises', 'Strength over time', 'p4ppCompare') + card('fa-notes-medical', 'Body &amp; Recovery Log', 'Stays on this device', 'p4ppLog');
+    d.innerHTML = card('fa-calendar-days', 'Workout Calendar', 'Last 12 weeks', 'p4ppDays') + card('fa-gauge-high', 'Training Load', 'This week vs your usual', 'p4ppLoad') + card('fa-code-compare', 'Compare Exercises', 'Strength over time', 'p4ppCompare') + card('fa-notes-medical', 'Body &amp; Recovery Log', 'Stays on this device', 'p4ppLog');
     g.parentNode.insertBefore(d, g);
     return true;
   }
-  function render(){ if (typeof workoutData === 'undefined' || !workoutData.user || !mount()) return; renderLoad(); renderCompare(); renderLog(); renderPain(); }
+  function render(){ if (typeof workoutData === 'undefined' || !workoutData.user || !mount()) return; renderDays(); renderLoad(); renderCompare(); renderLog(); renderPain(); }
   function boot(){
     ['progress-section', 'workout-section'].forEach(function(id){
       var s = document.getElementById(id), was = false; if (!s) return;
@@ -68808,7 +68844,7 @@ try { console.log('[P4] Bodyweight library registered:', Object.keys(window.P4_B
     });
     setTimeout(render, 1500);
   }
-  window.P4ProgressPlus = { sessionLoad: sessionLoad, trainingLoad: trainingLoad, history: history, render: render };
+  window.P4ProgressPlus = { sessionLoad: sessionLoad, trainingLoad: trainingLoad, history: history, activity: activity, summary: summary, render: render };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();
 </script>
